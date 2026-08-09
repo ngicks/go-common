@@ -38,3 +38,35 @@ relay.Swap(previous)
 Destinations should be buffered. Delivery is non-blocking, matching the
 best-effort nature of `os/signal`; a signal is dropped when the current
 destination is nil or cannot receive immediately.
+
+`NotifyContext` combines a `Relay` and a `Handler` into signal-driven context
+cancellation. Unlike `signal.NotifyContext`, the cancellation cause is a
+`*SignalReceivedError` carrying the signal, and handling can be suspended and
+resumed without unregistering the process signal handler.
+
+Only signals in `cancelSigs` cancel the context; the union of `cancelSigs` and
+the variadic argument is registered with the process. The registered set
+cannot grow later, so register a wider set up front — extra signals are
+discarded until a swapped-in handler uses them:
+
+```go
+n, ctx, cancel := atomicsignal.NotifyContext(
+	ctx,
+	[]os.Signal{os.Interrupt, syscall.SIGTERM},
+	syscall.SIGWINCH,
+)
+defer cancel(nil)
+go n.Run()
+defer n.Stop()
+
+// Forward signals to a child process instead of canceling ctx, e.g. while a
+// subshell is in the foreground.
+n.Swap(childHandler)
+// ...
+n.Restore()
+
+// Code receiving ctx can reach the notifier without threading it explicitly.
+if n, ok := atomicsignal.CtxValueNotifier(ctx); ok {
+	n.Swap(childHandler)
+}
+```

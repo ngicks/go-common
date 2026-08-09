@@ -1,6 +1,7 @@
 package atomicsignal
 
 import (
+	"maps"
 	"os"
 	"sync"
 )
@@ -32,9 +33,7 @@ func NewHandler(
 	handlers map[os.Signal]func(sig os.Signal),
 ) *Handler {
 	copiedHandlers := make(map[os.Signal]func(sig os.Signal), len(handlers))
-	for sig, handler := range handlers {
-		copiedHandlers[sig] = handler
-	}
+	maps.Copy(copiedHandlers, handlers)
 
 	h := &Handler{
 		dest:           make(chan os.Signal, buffer),

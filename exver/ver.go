@@ -22,7 +22,8 @@ const (
 // Each comopnent is limited at maximum of 9999.
 //
 // The zero value of Core is invalid and must be initialized with [NewCore] or [ParseCore].
-// However calling [Core.String] with zero value returns "0.0.0" and works fine almost all situation.
+// However calling [Core.String] with zero value returns "0.0.0" and works fine almost all
+// situation.
 type Core struct {
 	component [4]uint16
 	length    int
@@ -39,7 +40,11 @@ func NewCore(nums []uint16) (Core, error) {
 	var component [4]uint16
 	for i, num := range nums {
 		if num > componentMax {
-			return Core{}, fmt.Errorf("%q too large: larger than %d", componentName(i), componentMax)
+			return Core{}, fmt.Errorf(
+				"%q too large: larger than %d",
+				componentName(i),
+				componentMax,
+			)
 		}
 		component[i] = num
 	}
@@ -62,7 +67,8 @@ func MustNewCore(nums []uint16) Core {
 // ParseCore parses string expression and returns Core.
 // s must be dot-separated numeric values without leading zeros.
 // Same rules to [NewCore] apply here:
-// the number of version fields must be in between 1 to 4 and each version component must not be greater than 9999.
+// the number of version fields must be in between 1 to 4 and each version component must not be
+// greater than 9999.
 func ParseCore(s string) (Core, error) {
 	a, b, c, d, s, err := version(s)
 	if err != nil {
@@ -92,7 +98,11 @@ func convertCore(a, b, c, d int64) (Core, error) {
 			break
 		}
 		if rawComponent[i] > componentMax {
-			return Core{}, fmt.Errorf("%q too large: larger than %d", componentName(i), componentMax)
+			return Core{}, fmt.Errorf(
+				"%q too large: larger than %d",
+				componentName(i),
+				componentMax,
+			)
 		}
 		comopnent[i] = uint16(rawComponent[i])
 	}
@@ -135,6 +145,69 @@ func (c Core) Extra() uint16 {
 	return c.component[3]
 }
 
+// WithMajor returns c with the major component changed to major.
+// If major is greater than 9999, it returns unmodified c and a non-nil error.
+func (c Core) WithMajor(major uint16) (Core, error) {
+	return c.with(0, major)
+}
+
+// WithMinor returns c with the minor component changed to minor.
+// If c has no minor component, the returned Core gains one.
+// If minor is greater than 9999, it returns unmodified c and a non-nil error.
+func (c Core) WithMinor(minor uint16) (Core, error) {
+	return c.with(1, minor)
+}
+
+// WithPatch returns c with the patch component changed to patch.
+// If c has no patch component, the returned Core gains one and missing components are filled as 0.
+// If patch is greater than 9999, it returns unmodified c and a non-nil error.
+func (c Core) WithPatch(patch uint16) (Core, error) {
+	return c.with(2, patch)
+}
+
+// WithExtra returns c with the extra component changed to extra.
+// If c has no extra component, the returned Core gains one and missing components are filled as 0.
+// If extra is greater than 9999, it returns unmodified c and a non-nil error.
+func (c Core) WithExtra(extra uint16) (Core, error) {
+	return c.with(3, extra)
+}
+
+func (c Core) with(idx int, num uint16) (Core, error) {
+	if num > componentMax {
+		return c, fmt.Errorf("%q too large: larger than %d", componentName(idx), componentMax)
+	}
+	c.component[idx] = num
+	c.length = max(c.length, idx+1)
+	return c, nil
+}
+
+// DropMinor returns c without minor, patch and extra components,
+// that is, <major>.
+func (c Core) DropMinor() Core {
+	return c.drop(1)
+}
+
+// DropPatch returns c without patch and extra components,
+// that is, <major> "." <minor>.
+// If c has no patch component, DropPatch returns c unmodified.
+func (c Core) DropPatch() Core {
+	return c.drop(2)
+}
+
+// DropExtra returns c without the extra component,
+// that is, <major> "." <minor> "." <patch>.
+// If c has no extra component, DropExtra returns c unmodified.
+func (c Core) DropExtra() Core {
+	return c.drop(3)
+}
+
+func (c Core) drop(idx int) Core {
+	// Compare and == read components beyond length. They must stay 0.
+	clear(c.component[idx:])
+	c.length = min(c.length, idx)
+	return c
+}
+
 // Normalize normalizes c into sem ver compatible form,
 // that is, <major> "." <minor> "." <patch>.
 // If version compoments were missed, Normalize fills them as 0.
@@ -165,7 +238,8 @@ func (c Core) Nums() []uint {
 }
 
 // Int64 returns version fields as int64 value.
-// The conversion logic is roghly same of `strconv.ParseInt(fmt.Sprintf("%04d%04d%04d%04d", a, b, c, d), 10, 64)`.
+// The conversion logic is roghly same of `strconv.ParseInt(fmt.Sprintf("%04d%04d%04d%04d", a, b, c,
+// d), 10, 64)`.
 func (c Core) Int64() int64 {
 	var out int64
 	for i := range c.length {
@@ -262,7 +336,8 @@ func (c Core) Compare(u Core) int {
 //   - `v` prefix is optionally allowed
 //   - One extra version field (EXTRA) is also allowed
 //   - Each version components are limited to 9999.
-//   - pre-release and build-meta is only allowed when the verions is full (has PATCH) or extended (has EXTRA).
+//   - pre-release and build-meta is only allowed when the verions is full (has PATCH)
+//     or extended (has EXTRA).
 type Version struct {
 	vPrefix           bool
 	core              Core
@@ -360,6 +435,18 @@ func (v Version) WithBuild(buildMeta string) (Version, error) {
 	return v, nil
 }
 
+// DropPreRelease returns v without pre-release.
+func (v Version) DropPreRelease() Version {
+	v.prerelease = ""
+	return v
+}
+
+// DropBuild returns v without build-meta.
+func (v Version) DropBuild() Version {
+	v.build = ""
+	return v
+}
+
 func (v Version) String() string {
 	var builder strings.Builder
 	if v.vPrefix {
@@ -377,7 +464,8 @@ func (v Version) String() string {
 	return builder.String()
 }
 
-// PreReleaseSortable returns pre-release string normalized so that it can be sorted simply by ascii order.
+// PreReleaseSortable returns pre-release string normalized so that it can be sorted simply by ascii
+// order.
 //
 // The size of returned string is always fixed at 256 by laying following limitations;
 //
@@ -391,7 +479,8 @@ func (v Version) String() string {
 // Each sperated part is compared as like version components in version core.
 // Parts with only numeric value is compared as number, others as ascii text.
 //
-// To simulate the comparison rule, PreReleaseSortable pads '0' at left if a part consits of only numeric value, otherwise right.
+// To simulate the comparison rule, PreReleaseSortable pads '0' at left if a part consits of only
+// numeric value, otherwise right.
 //
 // PreReleaseSortable returns strings.Repeat("~", 256) if v is not with pre-release,
 // since as per the spec, version without pre-prelease is more than versions with that.
@@ -482,7 +571,8 @@ func (v *Version) UnmarshalJSON(data []byte) error {
 //	+1 if v is greater than u.
 //
 // Unlike [Core.Compare], the number of version fields affects ordering:
-// if cores and pre-release of both v and u are semantically same, the shorter one is considered less.
+// if cores and pre-release of both v and u are semantically same, the shorter one is considered
+// less.
 // e.g. 1.0 is less than 1.0.0.
 //
 // The pre-release values are compared as per spec.
@@ -494,7 +584,8 @@ func (v Version) Compare(u Version) int {
 	if v.core.length != u.core.length && v.prerelease == u.prerelease {
 		return cmp.Compare(v.core.length, u.core.length)
 	}
-	// When major, minor, and patch are equal, a pre-release version has lower precedence than a normal version:
+	// When major, minor, and patch are equal, a pre-release version has lower precedence than a
+	// normal version:
 	//
 	// Example: 1.0.0-alpha < 1.0.0.
 	//
@@ -508,9 +599,11 @@ func (v Version) Compare(u Version) int {
 	//
 	// Numeric identifiers always have lower precedence than non-numeric identifiers.
 	//
-	// A larger set of pre-release fields has a higher precedence than a smaller set, if all of the preceding identifiers are equal.
+	// A larger set of pre-release fields has a higher precedence than a smaller set, if all of the
+	// preceding identifiers are equal.
 	//
-	// Example: 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0.
+	// Example: 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 <
+	// 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0.
 	if v.prerelease == u.prerelease {
 		return 0
 	}
@@ -584,7 +677,9 @@ func takeString(s string, cond func(r rune) bool) (took, rest string, ok bool) {
 // <v prefixed valid extended ver> ::= "v" <valid extended ver>
 //
 //	| <valid extended ver>
-func vPrefixedValidExtendedVer(s string) (v bool, a, b, c, d int64, pre_, build_ string, err error) {
+func vPrefixedValidExtendedVer(
+	s string,
+) (v bool, a, b, c, d int64, pre_, build_ string, err error) {
 	if len(s) > 0 && s[0] == 'v' {
 		v = true
 		s = s[1:]

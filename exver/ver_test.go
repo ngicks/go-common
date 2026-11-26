@@ -126,11 +126,136 @@ func TestCore_Normalize_NormalizeExtended(t *testing.T) {
 		},
 	} {
 		if tc.in.Normalize().String() != tc.expected {
-			t.Errorf("not equal:\nexpected = %s\nactual = %s", tc.expected, tc.in.Normalize().String())
+			t.Errorf(
+				"not equal:\nexpected = %s\nactual = %s",
+				tc.expected,
+				tc.in.Normalize().String(),
+			)
 		}
 		if tc.in.NormalizeExtended().String() != tc.expectedExtended {
-			t.Errorf("not equal:\nexpected = %s\nactual = %s", tc.expectedExtended, tc.in.NormalizeExtended().String())
+			t.Errorf(
+				"not equal:\nexpected = %s\nactual = %s",
+				tc.expectedExtended,
+				tc.in.NormalizeExtended().String(),
+			)
 		}
+	}
+}
+
+func TestCore_With(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		with     func(Core, uint16) (Core, error)
+		in       string
+		num      uint16
+		expected string
+	}{
+		{"WithMajor", Core.WithMajor, "1.2.3.4", 9, "9.2.3.4"},
+		{"WithMajor", Core.WithMajor, "1", 9, "9"},
+		{"WithMinor", Core.WithMinor, "1.2.3.4", 9, "1.9.3.4"},
+		{"WithMinor extends", Core.WithMinor, "1", 9, "1.9"},
+		{"WithPatch", Core.WithPatch, "1.2.3.4", 9, "1.2.9.4"},
+		{"WithPatch extends", Core.WithPatch, "1.2", 9, "1.2.9"},
+		{"WithPatch fills minor", Core.WithPatch, "1", 9, "1.0.9"},
+		{"WithExtra", Core.WithExtra, "1.2.3.4", 9, "1.2.3.9"},
+		{"WithExtra extends", Core.WithExtra, "1.2.3", 9, "1.2.3.9"},
+		{"WithExtra fills minor and patch", Core.WithExtra, "1", 9, "1.0.0.9"},
+		{"WithExtra accepts 0", Core.WithExtra, "1.2.3", 0, "1.2.3.0"},
+		{"WithMajor accepts max", Core.WithMajor, "1.2.3", 9999, "9999.2.3"},
+	} {
+		in := MustParseCore(tc.in)
+		out, err := tc.with(in, tc.num)
+		if err != nil {
+			t.Errorf("%s(%q, %d): unexpected error: %v", tc.name, tc.in, tc.num, err)
+			continue
+		}
+		if out != MustParseCore(tc.expected) {
+			t.Errorf(
+				"%s(%q, %d): not equal:\nexpected = %s\nactual = %s",
+				tc.name,
+				tc.in,
+				tc.num,
+				tc.expected,
+				out,
+			)
+		}
+		if in.String() != tc.in {
+			t.Errorf("%s(%q, %d): receiver was modified: %s", tc.name, tc.in, tc.num, in)
+		}
+	}
+
+	in := MustParseCore("1.2")
+	for name, with := range map[string]func(Core, uint16) (Core, error){
+		"WithMajor": Core.WithMajor,
+		"WithMinor": Core.WithMinor,
+		"WithPatch": Core.WithPatch,
+		"WithExtra": Core.WithExtra,
+	} {
+		out, err := with(in, 10000)
+		if err == nil {
+			t.Errorf("%s: 10000 must be rejected", name)
+		}
+		if out != in {
+			t.Errorf("%s: must return the receiver unmodified on error: %s", name, out)
+		}
+	}
+
+	out, err := Core{}.WithPatch(3)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out != MustParseCore("0.0.3") {
+		t.Errorf("zero Core: not equal:\nexpected = 0.0.3\nactual = %s", out)
+	}
+}
+
+func TestCore_Drop(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		drop     func(Core) Core
+		in       string
+		expected string
+	}{
+		{"DropMinor", Core.DropMinor, "1.2.3.4", "1"},
+		{"DropMinor", Core.DropMinor, "1.2", "1"},
+		{"DropMinor no-op", Core.DropMinor, "1", "1"},
+		{"DropPatch", Core.DropPatch, "1.2.3.4", "1.2"},
+		{"DropPatch", Core.DropPatch, "1.2.3", "1.2"},
+		{"DropPatch no-op", Core.DropPatch, "1.2", "1.2"},
+		{"DropPatch does not extend", Core.DropPatch, "1", "1"},
+		{"DropExtra", Core.DropExtra, "1.2.3.4", "1.2.3"},
+		{"DropExtra no-op", Core.DropExtra, "1.2.3", "1.2.3"},
+		{"DropExtra does not extend", Core.DropExtra, "1", "1"},
+	} {
+		in := MustParseCore(tc.in)
+		out := tc.drop(in)
+		// Struct equality also proves dropped components are zeroed.
+		if out != MustParseCore(tc.expected) {
+			t.Errorf(
+				"%s(%q): not equal:\nexpected = %s\nactual = %s",
+				tc.name,
+				tc.in,
+				tc.expected,
+				out,
+			)
+		}
+		if in.String() != tc.in {
+			t.Errorf("%s(%q): receiver was modified: %s", tc.name, tc.in, in)
+		}
+	}
+
+	if c := MustParseCore("1.2.3.4").DropPatch().Compare(MustParseCore("1.2")); c != 0 {
+		t.Errorf("dropped components must not affect Compare: got %d", c)
+	}
+	if i := MustParseCore(
+		"1.2.3.4",
+	).DropPatch().
+		NormalizeExtended().
+		Int64(); i != 1_0002_0000_0000 {
+		t.Errorf("dropped components must not affect Int64: got %d", i)
+	}
+	if (Core{}).DropMinor() != (Core{}) {
+		t.Errorf("zero Core must stay zero")
 	}
 }
 
@@ -248,39 +373,263 @@ var tests = []parseTestCase{
 	{"v1.2-pre", nil},
 	{"v1.2+meta", nil},
 	{"v1.2-pre+meta", nil},
-	{"v1.0.0-alpha", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "alpha", build: ""}},
-	{"v1.0.0-alpha.1", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "alpha.1", build: ""}},
-	{"v1.0.0-alpha.beta", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "alpha.beta", build: ""}},
-	{"v1.0.0-beta", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "beta", build: ""}},
-	{"v1.0.0-beta.2", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "beta.2", build: ""}},
-	{"v1.0.0-beta.11", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "beta.11", build: ""}},
-	{"v1.0.0-rc.1", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "rc.1", build: ""}},
-	{"v1", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 1}, prerelease: "", build: ""}},
-	{"v1.0", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 2}, prerelease: "", build: ""}},
-	{"v1.0.0", &Version{vPrefix: true, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "", build: ""}},
-	{"v1.2", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2}, length: 2}, prerelease: "", build: ""}},
-	{"v1.2.0", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2}, length: 3}, prerelease: "", build: ""}},
-	{"v1.2.3-456", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "456", build: ""}},
-	{"v1.2.3-456.789", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "456.789", build: ""}},
-	{"v1.2.3-456-789", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "456-789", build: ""}},
-	{"v1.2.3-456a", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "456a", build: ""}},
-	{"v1.2.3-pre", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "pre", build: ""}},
-	{"v1.2.3-pre+meta", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "pre", build: "meta"}},
-	{"v1.2.3-pre.1", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "pre.1", build: ""}},
-	{"v1.2.3-zzz", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "zzz", build: ""}},
-	{"v1.2.3", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "", build: ""}},
-	{"v1.2.3+meta", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "", build: "meta"}},
-	{"v1.2.3+meta-pre", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "", build: "meta-pre"}},
-	{"v1.2.3+meta-pre.sha.256a", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3}, length: 3}, prerelease: "", build: "meta-pre.sha.256a"}},
+	{
+		"v1.0.0-alpha",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "alpha",
+			build:      "",
+		},
+	},
+	{
+		"v1.0.0-alpha.1",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "alpha.1",
+			build:      "",
+		},
+	},
+	{
+		"v1.0.0-alpha.beta",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "alpha.beta",
+			build:      "",
+		},
+	},
+	{
+		"v1.0.0-beta",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "beta",
+			build:      "",
+		},
+	},
+	{
+		"v1.0.0-beta.2",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "beta.2",
+			build:      "",
+		},
+	},
+	{
+		"v1.0.0-beta.11",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "beta.11",
+			build:      "",
+		},
+	},
+	{
+		"v1.0.0-rc.1",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "rc.1",
+			build:      "",
+		},
+	},
+	{
+		"v1",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 1},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"v1.0",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 2},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"v1.0.0",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"v1.2",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2}, length: 2},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.0",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2}, length: 3},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3-456",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "456",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3-456.789",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "456.789",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3-456-789",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "456-789",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3-456a",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "456a",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3-pre",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "pre",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3-pre+meta",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "pre",
+			build:      "meta",
+		},
+	},
+	{
+		"v1.2.3-pre.1",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "pre.1",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3-zzz",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "zzz",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3+meta",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "",
+			build:      "meta",
+		},
+	},
+	{
+		"v1.2.3+meta-pre",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "",
+			build:      "meta-pre",
+		},
+	},
+	{
+		"v1.2.3+meta-pre.sha.256a",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3}, length: 3},
+			prerelease: "",
+			build:      "meta-pre.sha.256a",
+		},
+	},
 }
 
 var extendedTests = []parseTestCase{
 	{"v1.2.3.4.5", nil},
 	{"1.2.3-aplphaあああ", nil},
-	{"1.0.0", &Version{vPrefix: false, core: Core{component: [4]uint16{1}, length: 3}, prerelease: "", build: ""}},
-	{"1.2.3.4", &Version{vPrefix: false, core: Core{component: [4]uint16{1, 2, 3, 4}, length: 4}, prerelease: "", build: ""}},
-	{"v1.2.3.4", &Version{vPrefix: true, core: Core{component: [4]uint16{1, 2, 3, 4}, length: 4}, prerelease: "", build: ""}},
-	{"1.2.3.4-pre+meta", &Version{vPrefix: false, core: Core{component: [4]uint16{1, 2, 3, 4}, length: 4}, prerelease: "pre", build: "meta"}},
+	{
+		"1.0.0",
+		&Version{
+			vPrefix:    false,
+			core:       Core{component: [4]uint16{1}, length: 3},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"1.2.3.4",
+		&Version{
+			vPrefix:    false,
+			core:       Core{component: [4]uint16{1, 2, 3, 4}, length: 4},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"v1.2.3.4",
+		&Version{
+			vPrefix:    true,
+			core:       Core{component: [4]uint16{1, 2, 3, 4}, length: 4},
+			prerelease: "",
+			build:      "",
+		},
+	},
+	{
+		"1.2.3.4-pre+meta",
+		&Version{
+			vPrefix:    false,
+			core:       Core{component: [4]uint16{1, 2, 3, 4}, length: 4},
+			prerelease: "pre",
+			build:      "meta",
+		},
+	},
 }
 
 func concat[V any](seqs ...iter.Seq[V]) iter.Seq[V] {
@@ -350,6 +699,47 @@ func TestVersion_With(t *testing.T) {
 	}
 	if ver.String() != "v1.2.3.4-beta+meta-123" {
 		t.Fatalf("incorrect WithCore impl")
+	}
+}
+
+func TestVersion_Drop(t *testing.T) {
+	for _, tc := range []struct {
+		in                        string
+		dropPreRelease, dropBuild string
+	}{
+		{"v1.2.3.4-beta.1+meta-123", "v1.2.3.4+meta-123", "v1.2.3.4-beta.1"},
+		{"1.2.3-beta", "1.2.3", "1.2.3-beta"},
+		{"1.2.3+meta", "1.2.3+meta", "1.2.3"},
+		{"v1.2", "v1.2", "v1.2"},
+	} {
+		in := MustParse(tc.in)
+		if out := in.DropPreRelease(); out != MustParse(tc.dropPreRelease) {
+			t.Errorf(
+				"DropPreRelease(%q): not equal:\nexpected = %s\nactual = %s",
+				tc.in,
+				tc.dropPreRelease,
+				out,
+			)
+		}
+		if out := in.DropBuild(); out != MustParse(tc.dropBuild) {
+			t.Errorf(
+				"DropBuild(%q): not equal:\nexpected = %s\nactual = %s",
+				tc.in,
+				tc.dropBuild,
+				out,
+			)
+		}
+		if in.String() != tc.in {
+			t.Errorf("%q: receiver was modified: %s", tc.in, in)
+		}
+	}
+
+	stable := MustParse("1.2.3-beta+meta").DropPreRelease().DropBuild()
+	if stable.String() != "1.2.3" {
+		t.Errorf("not equal:\nexpected = 1.2.3\nactual = %s", stable)
+	}
+	if c := stable.Compare(MustParse("1.2.3-beta")); c != +1 {
+		t.Errorf("version without pre-release must be greater: got %d", c)
 	}
 }
 
@@ -474,7 +864,15 @@ func Test_compare_by_sortable_string(t *testing.T) {
 				want = +1
 			}
 			if c != want {
-				t.Errorf("Compare(%q, %q) = %d, want %d\nl = %s\nr = %s", ti.in, tj.in, c, want, l, r)
+				t.Errorf(
+					"Compare(%q, %q) = %d, want %d\nl = %s\nr = %s",
+					ti.in,
+					tj.in,
+					c,
+					want,
+					l,
+					r,
+				)
 			}
 		}
 	}

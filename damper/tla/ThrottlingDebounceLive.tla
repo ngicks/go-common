@@ -36,7 +36,9 @@ Init == pending = FALSE /\ dl = 0 /\ armed = NONE /\ cur = FALSE
 
 \* Do: the deadline is fixed by the first Do of a burst; gen++ invalidates
 \* the in-flight callback; the timer is re-armed with min(wait, deadline-now).
+\* At or past the deadline Do only swaps fn, which this module does not track.
 Do ==
+    /\ ~(pending /\ dl = 0)
     /\ pending' = TRUE
     /\ dl' = IF pending THEN dl ELSE MaxWait
     /\ armed' = IF dl' < Wait THEN dl' ELSE Wait
@@ -66,10 +68,6 @@ Spec == Init /\ [][Next]_vars
 \* stop or keep calling.
 WeakFairSpec == Spec /\ WF_vars(Fire) /\ WF_vars(OnFire) /\ WF_vars(Tick)
 
-
-\* The callback must eventually win the mutex even though every Do that gets
-\* there first disables it (by making it stale).
-StrongFairSpec == Spec /\ WF_vars(Fire) /\ SF_vars(OnFire) /\ WF_vars(Tick)
 
 ---------------------------------------------------------------------------
 \* The documented claim: even a never-quiet stream gets its pending fn run.

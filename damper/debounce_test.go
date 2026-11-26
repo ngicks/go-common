@@ -212,6 +212,39 @@ func TestThrottlingDebouncer_MaxWaitFiresUnderConstantCalls(t *testing.T) {
 // TestThrottlingDebouncer_FlushAndStop asserts Flush runs the pending fn on
 // the caller and Stop drops it, both ending the burst so the next Do gets a
 // fresh maxWait deadline.
+func TestThrottlingDebouncer_DoPastDeadlineKeepsDueTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := NewThrottlingDebouncer(wait, maxWait)
+		defer d.Stop()
+		rec := &recorder{}
+
+		d.Do(rec.fn("first"))
+
+		// A fake clock cannot stop between a timer firing and its callback
+		// taking the mutex, so the deadline is moved into the past instead.
+		// The armed timer stands in for the callback that is about to run.
+		d.mu.Lock()
+		d.deadline = time.Now()
+		gen, timer := d.gen, d.timer
+		d.mu.Unlock()
+
+		d.Do(rec.fn("late"))
+
+		d.mu.Lock()
+		gotGen, gotTimer := d.gen, d.timer
+		d.mu.Unlock()
+		if gotGen != gen || gotTimer != timer {
+			t.Fatalf("Do past the deadline rescheduled: gen %d -> %d, same timer = %t",
+				gen, gotGen, gotTimer == timer)
+		}
+
+		settle(wait)
+		if got := rec.got(); !equal(got, []string{"late"}) {
+			t.Fatalf("got %v, want the already scheduled timer to run the newest fn", got)
+		}
+	})
+}
+
 func TestThrottlingDebouncer_FlushAndStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := NewThrottlingDebouncer(wait, maxWait)

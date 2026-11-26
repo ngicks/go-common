@@ -141,8 +141,10 @@ func NewThrottlingDebouncer(wait, maxWait time.Duration) *ThrottlingDebouncer {
 
 // Do stores fn — replacing any fn stored by an earlier Do that has not run yet
 // — and rearms the timer for min(now+wait, deadline), where deadline is
-// now+maxWait as fixed by the first Do of the current burst. fn runs on the
-// timer goroutine. Do never runs fn on the calling goroutine.
+// now+maxWait as fixed by the first Do of the current burst. A Do at or past
+// the deadline only replaces the stored fn: the timer that is already due
+// runs it. fn runs on the timer goroutine. Do never runs fn on the calling
+// goroutine.
 func (d *ThrottlingDebouncer) Do(fn func()) {
 	if fn == nil {
 		return
@@ -153,6 +155,14 @@ func (d *ThrottlingDebouncer) Do(fn func()) {
 	if d.pending == nil {
 		// First call of a burst: this is where the max-wait clock starts.
 		d.deadline = now.Add(d.maxWait)
+	} else if !now.Before(d.deadline) {
+		// The current timer never targets a time past deadline, so it is due
+		// or its callback is already waiting for d.mu. Rearming here would
+		// bump gen and invalidate that callback; a stream of such calls would
+		// then starve fn past maxWait. The callback reads d.pending under the
+		// lock, so swapping fn is enough.
+		d.pending = fn
+		return
 	}
 	d.pending = fn
 	d.gen++
@@ -161,10 +171,9 @@ func (d *ThrottlingDebouncer) Do(fn func()) {
 		d.timer.Stop()
 	}
 	delay := d.wait
+	// remaining is positive: a Do at or past the deadline returned above.
 	if remaining := d.deadline.Sub(now); remaining < delay {
-		// Clamped at 0 so a deadline already in the past fires promptly
-		// instead of scheduling a negative (immediate but confusing) delay.
-		delay = max(remaining, 0)
+		delay = remaining
 	}
 	d.timer = time.AfterFunc(delay, func() { d.onFire(gen) })
 }

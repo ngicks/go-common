@@ -51,12 +51,22 @@ StopTimer == {r \in armed : r.g # tgen}
 
 Drop(f) == dead' = dead \cup (IF f = NONE THEN {} ELSE {f})
 
-\* Delay computed by Do for deadline dl: min(wait, max(dl-now, 0)).
-Delay(dl) == IF dl - now < Wait THEN Max(dl - now, 0) ELSE Wait
+\* Delay computed by Do for deadline dl: min(wait, dl-now).
+Delay(dl) == IF dl - now < Wait THEN dl - now ELSE Wait
 
-\* Do: fix deadline on the first Do of a burst; pending = fn; gen++;
-\* d.timer.Stop(); d.timer = AfterFunc(delay).
-Do ==
+\* Do, at or past the deadline of a pending burst: pending = fn only. The
+\* due timer or its in-flight callback stays valid.
+DoPastDeadline ==
+    /\ ops < MaxOps /\ pending # NONE /\ now >= deadline
+    /\ ops' = ops + 1 /\ issued' = issued \cup {ops + 1}
+    /\ pending' = ops + 1 /\ Drop(pending) /\ lastDo' = now
+    /\ UNCHANGED <<now, gen, deadline, tgen, armed, inflight, committed, ran,
+                   twice, lastRun, reordered, early, starve>>
+
+\* Do, otherwise: fix deadline on the first Do of a burst; pending = fn;
+\* gen++; d.timer.Stop(); d.timer = AfterFunc(delay).
+DoArm ==
+    /\ ~(pending # NONE /\ now >= deadline)
     /\ ops < MaxOps
     /\ ops' = ops + 1 /\ issued' = issued \cup {ops + 1}
     /\ deadline' = IF pending = NONE THEN now + MaxWait ELSE deadline
@@ -130,6 +140,8 @@ Tick ==
                    committed, ran, dead, twice, lastRun, reordered, lastDo,
                    early, starve>>
 
+Do == DoPastDeadline \/ DoArm
+
 Next ==
     \/ Do \/ Flush \/ Stop
     \/ Fire \/ (\E g \in inflight : OnFire(g)) \/ RunFn \/ Tick
@@ -153,18 +165,15 @@ PendingHasLiveTimer == pending # NONE => Live(gen)
 TimerNilIffIdle     == (tgen = NONE) <=> (pending = NONE)
 RunsOnlyAfterQuietOrDeadline == ~early
 CurrentCallbackHasPending == gen \in inflight => pending # NONE
-\* The current timer is never scheduled later than the deadline, or later
-\* than the Do that armed it once the deadline has passed (delay clamped to 0).
-ArmedByDeadlineOrNow ==
-    \A r \in armed : r.g = gen => r.at <= Max(deadline, r.t0)
+\* The current timer is never scheduled later than the deadline.
+ArmedByDeadline     == \A r \in armed : r.g = gen => r.at <= deadline
 \* The deadline does not move while a burst is pending.
 DeadlineFixedInBurst ==
     [][pending # NONE /\ pending' # NONE => deadline' = deadline]_vars
-
-\* Expected to FAIL; see ThrottlingDebounce_starve.cfg and
-\* ThrottlingDebounce_strictdeadline.cfg. RunsInDoOrder is documentation only.
-ArmedByDeadline     == \A r \in armed : r.g = gen => r.at <= deadline
+\* No Do invalidates an in-flight current-gen callback at or past the deadline.
 NoStarvation        == starve <= StarveBound
+
+\* Expected to FAIL; documentation only. See Throttle_order.cfg.
 RunsInDoOrder       == ~reordered
 
 EveryFnResolves == \A i \in Ids : i \in issued ~> (i \in ran \/ i \in dead)

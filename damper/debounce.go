@@ -133,7 +133,7 @@ func NewThrottlingDebouncer(wait, maxWait time.Duration) *ThrottlingDebouncer {
 	mustPositive("wait", wait)
 	mustPositive("maxWait", maxWait)
 	if maxWait < wait {
-		panic("throttle: maxWait must be greater than or equal to wait, got maxWait=" +
+		panic("damper: maxWait must be greater than or equal to wait, got maxWait=" +
 			maxWait.String() + ", wait=" + wait.String())
 	}
 	return &ThrottlingDebouncer{

@@ -63,7 +63,7 @@ import (
 // construction rather than silently degenerating into "run everything".
 func mustPositive(name string, d time.Duration) {
 	if d <= 0 {
-		panic("throttle: " + name + " must be positive, got " + d.String())
+		panic("damper: " + name + " must be positive, got " + d.String())
 	}
 }
 

@@ -1,4 +1,4 @@
-// package damper implements the three rate-control primitives an event
+// Package damper implements the three rate-control primitives an event
 // stream usually needs — [Throttler], [Debouncer], [ThrottlingDebouncer] —
 // on top of the standard library alone.
 //
@@ -27,6 +27,12 @@
 //   - There is NO single-flight guarantee: a trailing execution can overlap a
 //     callback still running from a previous one. Guard shared state inside
 //     the callback if that matters.
+//   - There is NO ordering guarantee between callbacks. An instance picks a
+//     callback under its mutex and calls it after unlocking, so a callback
+//     picked later can start first.
+//   - Stop and Flush do not wait for, and cannot cancel, a callback that was
+//     already picked to run. Such a callback can still start after Stop or
+//     Flush returns.
 //   - Stored callbacks are latest-wins: only the newest fn passed to Do
 //     survives to the pending execution; the ones it replaced never run.
 //   - Constructors panic on misconfiguration (non-positive durations, and
@@ -81,13 +87,18 @@ type Throttler struct {
 	// gen invalidates timer callbacks. Every state change that schedules a
 	// timer or drops pending state bumps it; a callback that observes a
 	// different generation than the one it captured returns without running
-	// anything. This is what keeps a Flush that raced a fire from running the
-	// same fn twice.
+	// anything. A fired timer cannot be stopped, so without this check its
+	// callback would act on state that belongs to a later window: it would
+	// run a newer pending fn before that window closes.
+	// gen does not guard against running one fn twice. Taking pending and
+	// setting it to nil under mu does.
 	gen uint64
 }
 
 // NewThrottler returns a Throttler that runs at most one leading and one
-// trailing execution per interval. It panics if interval is not positive.
+// trailing execution per interval. [Throttler.Flush] and [Throttler.Stop] are
+// exempt: each Flush runs the pending fn at once, and the Do after a Stop is
+// a leading-edge run. It panics if interval is not positive.
 func NewThrottler(interval time.Duration) *Throttler {
 	mustPositive("interval", interval)
 	return &Throttler{

@@ -55,6 +55,9 @@ func (d *Debouncer) Do(fn func()) {
 // superseded by a later Do, a Flush, or a Stop.
 func (d *Debouncer) onFire(gen uint64) {
 	d.mu.Lock()
+	// Flush and Stop both bump gen and set pending to nil, so either check
+	// alone stops a superseded callback. Both are kept: with neither, the
+	// callback would call a nil fn.
 	if gen != d.gen || d.pending == nil {
 		d.mu.Unlock()
 		return
@@ -182,6 +185,9 @@ func (d *ThrottlingDebouncer) Do(fn func()) {
 // superseded by a later Do, a Flush, or a Stop.
 func (d *ThrottlingDebouncer) onFire(gen uint64) {
 	d.mu.Lock()
+	// Flush and Stop both bump gen and set pending to nil, so either check
+	// alone stops a superseded callback. Both are kept: with neither, the
+	// callback would call a nil fn.
 	if gen != d.gen || d.pending == nil {
 		d.mu.Unlock()
 		return

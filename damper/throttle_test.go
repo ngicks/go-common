@@ -1,6 +1,7 @@
 package damper
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -59,8 +60,11 @@ func equal(a, b []string) bool {
 func mustPanic(t *testing.T, what string, fn func()) {
 	t.Helper()
 	defer func() {
-		if recover() == nil {
-			t.Errorf("%s: did not panic", what)
+		switch msg, _ := recover().(string); {
+		case msg == "":
+			t.Errorf("%s: did not panic with a message", what)
+		case !strings.HasPrefix(msg, "damper: "):
+			t.Errorf("%s: panic message %q lacks the package prefix", what, msg)
 		}
 	}()
 	fn()
@@ -270,11 +274,9 @@ func TestThrottler_ConcurrentUse(t *testing.T) {
 		cnt int
 		mu  sync.Mutex
 	)
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 200; j++ {
+	for range 8 {
+		wg.Go(func() {
+			for j := range 200 {
 				th.Do(func() {
 					mu.Lock()
 					cnt++
@@ -287,7 +289,62 @@ func TestThrottler_ConcurrentUse(t *testing.T) {
 					th.Stop()
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
+	th.Stop()
+
+	mu.Lock()
+	defer mu.Unlock()
+	// Every goroutine starts with a Do that either runs at once or is
+	// flushed, and no fn runs twice.
+	if cnt < 1 || cnt > 8*200 {
+		t.Fatalf("ran %d callbacks, want between 1 and %d", cnt, 8*200)
+	}
+}
+
+func TestThrottler_NilFnIsNoop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		th := NewThrottler(interval)
+		defer th.Stop()
+		rec := &recorder{}
+
+		// A nil fn must not open a window: the next Do is still leading.
+		th.Do(nil)
+		th.Do(rec.fn("lead"))
+		th.Do(rec.fn("trail"))
+		th.Do(nil)
+		if got := rec.got(); !equal(got, []string{"lead"}) {
+			t.Fatalf("got %v, want only the leading run", got)
+		}
+
+		settle(interval)
+		if got := rec.got(); !equal(got, []string{"lead", "trail"}) {
+			t.Fatalf("got %v, want nil to leave the pending fn in place", got)
+		}
+	})
+}
+
+func TestThrottler_CallbackMayReenter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		th := NewThrottler(interval)
+		defer th.Stop()
+		rec := &recorder{}
+
+		// The leading fn runs inside Do, the trailing one on the timer
+		// goroutine. Both call back into th.
+		th.Do(func() {
+			rec.fn("lead")()
+			th.Do(func() {
+				rec.fn("trail")()
+				th.Flush()
+				th.Stop()
+			})
+		})
+
+		settle(interval)
+		if got := rec.got(); !equal(got, []string{"lead", "trail"}) {
+			t.Fatalf("got %v", got)
+		}
+	})
 }

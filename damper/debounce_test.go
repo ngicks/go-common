@@ -305,11 +305,9 @@ func TestDebouncers_ConcurrentUse(t *testing.T) {
 		cnt++
 		mu.Unlock()
 	}
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 200; j++ {
+	for range 8 {
+		wg.Go(func() {
+			for j := range 200 {
 				d.Do(hit)
 				td.Do(hit)
 				switch {
@@ -321,7 +319,80 @@ func TestDebouncers_ConcurrentUse(t *testing.T) {
 					td.Stop()
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
+	d.Stop()
+	td.Stop()
+
+	mu.Lock()
+	defer mu.Unlock()
+	// Every goroutine starts with a Do followed by a Flush, and no fn runs
+	// twice.
+	if cnt < 1 || cnt > 2*8*200 {
+		t.Fatalf("ran %d callbacks, want between 1 and %d", cnt, 2*8*200)
+	}
+}
+
+func TestDebouncers_NilFnIsNoop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := NewDebouncer(wait)
+		defer d.Stop()
+		td := NewThrottlingDebouncer(wait, maxWait)
+		defer td.Stop()
+		rec := &recorder{}
+
+		d.Do(rec.fn("d"))
+		td.Do(rec.fn("td"))
+		settle(wait / 2)
+		// A nil fn must neither replace the pending fn nor restart the wait.
+		d.Do(nil)
+		td.Do(nil)
+		settle(wait / 2)
+		if got := rec.got(); len(got) != 2 {
+			t.Fatalf("got %v, want both pending fns to run on the original schedule", got)
+		}
+	})
+}
+
+func TestDebouncers_CallbackMayReenter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := NewDebouncer(wait)
+		defer d.Stop()
+		td := NewThrottlingDebouncer(wait, maxWait)
+		defer td.Stop()
+		rec := &recorder{}
+
+		d.Do(func() {
+			d.Do(rec.fn("d"))
+			d.Flush()
+			d.Stop()
+		})
+		td.Do(func() {
+			td.Do(rec.fn("td"))
+			td.Flush()
+			td.Stop()
+		})
+		settle(wait)
+		if got := rec.got(); len(got) != 2 {
+			t.Fatalf("got %v, want both re-entrant fns to run", got)
+		}
+	})
+}
+
+func TestThrottlingDebouncer_MaxWaitEqualsWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := NewThrottlingDebouncer(wait, wait)
+		defer d.Stop()
+		rec := &recorder{}
+
+		// Calls never go quiet, so only the deadline of each burst fires.
+		for i := range 5 {
+			d.Do(rec.fn(strconv.Itoa(i)))
+			settle(wait / 2)
+		}
+		if got := rec.got(); !equal(got, []string{"1", "3"}) {
+			t.Fatalf("got %v, want one run per wait with the newest fn", got)
+		}
+	})
 }
